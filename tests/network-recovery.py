@@ -56,7 +56,9 @@ elif name == 'curl':
     if '-o' in args:
         pathlib.Path(args[args.index('-o')+1]).write_text('image')
     else:
-        print('{"image_url":"https://example.invalid/image","filename":"display.png","refresh_rate":900}')
+        # A new filename every refresh, as the TRMNL server sends.
+        print(json.dumps(dict(image_url='https://example.invalid/image', filename=f"display-{state['cycle']}.png",
+                              refresh_rate=900), separators=(",", ":")))
 elif name == 'sleep':
     event('sleep', int(args[0]))
     if args == ['1'] and state.get('linger'):
@@ -120,6 +122,9 @@ def run_case(name, plans, delays, policy=2, initial=1, debug=False, empty_read=F
         command = ['bash', '-c', 'exec >&-; exec bash ./TRMNL.sh'] if closed_stdout else ['bash', './TRMNL.sh']
         result = subprocess.run(command, cwd=p, env=env, capture_output=True, text=True, timeout=30)
         assert result.returncode == 99 and not result.stderr, (name, result.returncode, result.stderr)
+        # /tmp on a Kindle is a small RAM disk: earlier images must not pile up there.
+        cached = sorted(f.name for f in (p/'cache').glob('*.png'))
+        assert len(cached) <= 1, (name, cached)
         events = [json.loads(line) for line in (p/'events').read_text().splitlines()]
         for cycle, (plan, delay) in enumerate(zip(plans, delays)):
             actual = [e[1:] for e in events if e[0] == cycle]

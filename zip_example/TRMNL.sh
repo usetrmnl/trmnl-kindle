@@ -252,7 +252,10 @@ while true; do
 
   # 4) Download the image via the proxy endpoint using POST with full JSON
   IMAGE_PATH="$TMP_DIR/$FILENAME"
-  rm -f "$IMAGE_PATH"
+  # Each refresh has a new filename, and /tmp is a small RAM disk (/var, 64 MB on a Voyage):
+  # remove earlier images too, or after a couple of weeks it fills up, downloads come out
+  # empty and Wi-Fi stops connecting.
+  rm -f "$TMP_DIR"/*.png
   eips_debug "Downloading image..."
 
   # Download the image directly from IMAGE_URL
