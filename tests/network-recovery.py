@@ -189,5 +189,5 @@ if __name__ == '__main__':
     run_case('debug failure retains upstream diagnostics', [['up'], ['bad', 'bad']], [900, 900], debug=True)
     run_case('unknown initial auto state sleeps with Wi-Fi off', [['up']], [900], policy=0, empty_read=True)
     run_case('wake alarm on rtc0 (11th gen Kindle)', [['up'], ['up']], [900, 900], rtc='rtc0')
-    run_case('suspend waits for wlan0 to go (Voyage Wi-Fi chip)', [['up'], ['up']], [900, 900], policy=1, initial=0, linger=6)
+    run_case('suspend waits for wlan0 to go (Voyage Wi-Fi chip)', [['up'], ['up']], [900, 900], linger=6)
     run_case('failed draw is retried once', [['up'], ['up']], [900, 900], draw_fails=1)
