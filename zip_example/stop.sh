@@ -7,3 +7,7 @@ if pkill -f kaf.lua; then
   start lab126_gui >/dev/null 2>&1 || initctl start lab126_gui >/dev/null 2>&1
   start framework >/dev/null 2>&1 || /etc/init.d/framework start >/dev/null 2>&1
 fi
+# powerd mode turns the front light off: put back the level it had before.
+if [ -s "$(dirname "$0")/.frontlight" ]; then
+  lipc-set-prop com.lab126.powerd flIntensity "$(cat "$(dirname "$0")/.frontlight")" >/dev/null 2>&1
+fi

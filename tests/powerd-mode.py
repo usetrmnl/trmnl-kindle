@@ -28,11 +28,14 @@ if name == 'lipc-get-prop':
     elif prop == 'profileCount': print(1)
     elif prop == 'status': print('Battery Level: 50%')
     elif prop == 'wirelessEnable': print(st['wifi'])
+    elif prop == 'frameworkStarted': print(st['kaf']) if st['kaf'] else sys.exit(1)
+    elif prop == 'flIntensity': print(12)
 elif name == 'lipc-set-prop':
     prop, val = args[-2], args[-1]
     if prop == 'wirelessEnable': st['wifi'] = int(val)
     elif prop == 'wakeUp': st['pd'] = 'active'; event('wakeUp')
     elif prop == 'rtcWakeup': event('rtcWakeup', int(val))
+    elif prop == 'flIntensity' and val != '0': event('frontlight', int(val))
     save()
 elif name == 'powerd_test':
     st['pd'] = 'screenSaver'; save(); event('to-screensaver')
@@ -61,22 +64,29 @@ elif name == 'sleep':
     pass
 elif name == 'setsid':
     event('ui-stand-in', *[pathlib.Path(a).name for a in args])
+    st['launches'] = st.get('launches', 0) + 1; save()
+    if st['launches'] <= int(os.environ.get('KAF_FAILS', 0)): print('lipc.init failed', file=sys.stderr)
+    else: st['kaf'] = 1; save()
+elif name == 'pgrep':
+    sys.exit(1)
+elif name == 'start':
+    event('ui-start', args[-1])
 elif name in ('stop', 'initctl'):
     event('ui-stop', args[-1])
 '''
 
 
-def run(name, events, expect, stop_ui=0):
+def run(name, events, expect, stop_ui=0, kaf_fails=0, log=None):
     with tempfile.TemporaryDirectory() as d:
         p = Path(d)
         (p/'bin').mkdir()
         for c in ['lipc-get-prop', 'lipc-set-prop', 'lipc-wait-event', 'powerd_test', 'ping', 'curl', 'eips', 'sleep',
-                  'date', 'setsid', 'stop', 'start', 'initctl', 'pkill', 'lua']:
+                  'date', 'setsid', 'stop', 'start', 'initctl', 'pkill', 'pgrep', 'lua']:
             (p/'bin'/c).write_text(STUB)
             (p/'bin'/c).chmod(0o755)
-        (p/'state').write_text(json.dumps(dict(pd='active', wifi=1, ev=0, clock=1_000_000)))
+        (p/'state').write_text(json.dumps(dict(pd='active', wifi=1, ev=0, clock=1_000_000, kaf=0)))
         (p/'events').touch()
-        for f in ['TRMNL.sh', 'TRMNL_powerd.sh', 'utils.sh', 'wifi-error.png']:
+        for f in ['TRMNL.sh', 'TRMNL_powerd.sh', 'utils.sh', 'stop.sh', 'wifi-error.png']:
             data = (ROOT/'zip_example'/f).read_bytes()
             if f.endswith('.sh'):
                 s = data.decode()
@@ -90,12 +100,21 @@ def run(name, events, expect, stop_ui=0):
         (p/'var/system').mkdir(parents=True)
         (p/'TRMNL_config.sh').write_text(f'API_KEY=TEST_ONLY\nSLEEP_MODE=powerd\nSTOP_UI={stop_ui}\n')
         env = dict(os.environ, PATH=str(p/'bin')+':'+os.environ['PATH'], CASE_DIR=str(p), EVENTS=json.dumps(events))
+        if kaf_fails:
+            env['KAF_FAILS'] = str(kaf_fails)
         # Started through TRMNL.sh, as KUAL does: SLEEP_MODE=powerd must hand over.
         r = subprocess.run(['sh', './TRMNL.sh'], cwd=p, env=env, capture_output=True, text=True, timeout=60,
                            start_new_session=True)
         got = [json.loads(l) for l in (p/'events').read_text().splitlines()]
         assert r.returncode == -15 and not r.stderr, (name, r.returncode, r.stderr)
         assert got == expect, (name, got)
+        assert (p/'.frontlight').read_text().strip() == '12', name   # level before we turned it off
+        if log:
+            assert log in (p/'trmnl.log').read_text(), (name, (p/'trmnl.log').read_text())
+        # stop.sh puts the front light back.
+        (p/'events').write_text('')
+        subprocess.run(['sh', './stop.sh'], cwd=p, env=env, check=True)
+        assert ['frontlight', 12] in [json.loads(l) for l in (p/'events').read_text().splitlines()], name
         print('PASS', name)
 
 
@@ -121,3 +140,9 @@ if __name__ == '__main__':
     run('no UI: timed wake refreshes', ['readyToSuspend', 'wakeupFromSuspend'],
         start1 + [['event', 'readyToSuspend'], ['rtcWakeup', 900], ['event', 'wakeupFromSuspend'], ['wakeUp'],
                   ['metadata'], ['image'], ['draw', 'active'], ['to-screensaver'], ['draw', 'screenSaver']], stop_ui=1)
+    stand_in = ['ui-stand-in', 'lua', 'kaf.lua']
+    run('no UI: stand-in exits early (UI still going), so start it again', [],
+        ui + [stand_in] + start1[len(ui):], stop_ui=1, kaf_fails=1)
+    run('no UI: stand-in never works, so bring the UI back and keep it (STOP_UI=0)', [],
+        ui + [stand_in] * 19 + [['ui-start', 'lab126_gui'], ['ui-start', 'framework']] + start, stop_ui=1,
+        kaf_fails=99, log="kaf.lua didn't publish frameworkStarted (lipc.init failed ); restarting the Kindle UI (STOP_UI=0)")

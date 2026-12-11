@@ -38,8 +38,7 @@ STOP_UI=1
 WIFI_TEST_ADDRESS=${WIFI_TEST_ADDRESS:-$(echo "$BASE_URL" | cut -d/ -f3 | cut -d: -f1)}
 CUR="$DIR/.current.png"           # last good dashboard image, redrawn when needed
 LOG_FILE="$DIR/trmnl.log"
-WIFID_CONF=/var/local/system/wifid.conf
-WIFID_BAK="$DIR/.wifid.conf.bak"
+FL_SAVED="$DIR/.frontlight"       # front light level before we started; stop.sh puts it back
 REFRESH=$MIN_REFRESH_RATE
 NEXT=0
 
@@ -70,20 +69,6 @@ wait_connected() {  # $1 = seconds
   while [ "$w" -lt "$1" ]; do connected && return 0; sleep 2; w=$((w+2)); done
   return 1
 }
-# Saved networks live in wifid.conf (encrypted with a per-device key). If wifid ever comes back
-# with none, restore our copy of this device's own file.
-backup_wifi_profiles() {
-  pc="$(lipc-get-prop com.lab126.wifid profileCount 2>/dev/null)"
-  [ -n "$pc" ] && [ "$pc" -gt 0 ] 2>/dev/null || return 0
-  cmp -s "$WIFID_CONF" "$WIFID_BAK" 2>/dev/null && return 0
-  cat "$WIFID_CONF" > "$WIFID_BAK" && tlog "backed up wifid.conf ($pc saved network(s))"
-}
-restore_wifi_profiles() {
-  [ -s "$WIFID_BAK" ] || return 1
-  tlog "no saved networks; restoring backup"
-  stop wifid >/dev/null 2>&1; cat "$WIFID_BAK" > "$WIFID_CONF"; start wifid >/dev/null 2>&1
-  lipc-set-prop com.lab126.cmd wirelessEnable 1
-}
 draw() {
   [ -s "$CUR" ] || return 0
   eips -f -g "$CUR" >/dev/null 2>&1
@@ -109,9 +94,30 @@ stop_ui() {
   initctl stop webreader >/dev/null 2>&1
   # powerd won't enter screensaver (power button, powerd_test -p) until the UI says it has
   # started; kaf.lua publishes that signal in its place (as KOReader's no-framework mode does).
+  # The UI owns that lipc name until it has fully exited, and kaf.lua can't register it before
+  # then ("lipc.init failed"), so wait for the UI to go and relaunch kaf.lua if it exits early.
   pkill -f "[k]af.lua" 2>/dev/null
-  setsid lua "$DIR/kaf.lua" </dev/null >/dev/null 2>&1 &
-  sleep 2
+  w=0; while pgrep -x cvm >/dev/null 2>&1 && [ "$w" -lt 15 ]; do sleep 1; w=$((w+1)); done
+  w=0; kaf=
+  while [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" != 1 ] && [ "$w" -lt 20 ]; do
+    if [ -z "$kaf" ] || ! kill -0 "$kaf" 2>/dev/null; then
+      setsid lua "$DIR/kaf.lua" </dev/null >/dev/null 2>"$DIR/.kaf.err" &
+      kaf=$!
+    fi
+    sleep 1; w=$((w+1))
+  done
+  [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && return 0
+  # Without that signal powerd never suspends: the client would refresh with Wi-Fi on until
+  # the battery ran out. Bring the UI back and carry on with STOP_UI=0.
+  tlog "kaf.lua didn't publish frameworkStarted ($(head -c 200 "$DIR/.kaf.err" 2>/dev/null | tr '\n' ' '));" \
+       "restarting the Kindle UI (STOP_UI=0)"
+  pkill -f "[k]af.lua" 2>/dev/null
+  start_ui
+  STOP_UI=0
+}
+start_ui() {   # same as stop.sh
+  start lab126_gui >/dev/null 2>&1 || initctl start lab126_gui >/dev/null 2>&1
+  start framework >/dev/null 2>&1 || /etc/init.d/framework start >/dev/null 2>&1
 }
 
 fetch() {
@@ -145,15 +151,11 @@ refresh() {
     fi
     lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
     if ! wait_connected 30; then
-      # profileCount reads 0 for a moment after a wake, so only trust it after a failed wait.
-      [ "$(lipc-get-prop com.lab126.wifid profileCount 2>/dev/null)" = 0 ] && restore_wifi_profiles
       lipc-set-prop com.lab126.cmd ensureConnection wifi >/dev/null 2>&1
       wait_connected 30
     fi
   fi
-  if connected && fetch; then
-    backup_wifi_profiles
-  else
+  if ! { connected && fetch; }; then
     tlog "refresh failed | $(state)"
     REFRESH=$RETRY_SLEEP
     [ -s "$CUR" ] || cp "$DIR/wifi-error.png" "$CUR"
@@ -176,9 +178,10 @@ if [ "$STOP_UI" = 1 ] && ! command -v lua >/dev/null 2>&1; then
   STOP_UI=0
 fi
 tlog "=== client start (powerd mode, STOP_UI=$STOP_UI) | $(state)"
+fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+case "$fl" in ''|0|*[!0-9]*) ;; *) echo "$fl" > "$FL_SAVED" ;; esac   # keep the last nonzero level
 lipc-set-prop com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1
 lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
-backup_wifi_profiles
 if [ "$STOP_UI" = 1 ]; then
   # Unlike TRMNL.sh, don't set the powersave CPU governor: it's suspected in PW4 slowdowns on
   # battery (lipc calls taking minutes), and powerd suspends the CPU between refreshes anyway.
