@@ -115,6 +115,8 @@ def run(name, events, expect, stop_ui=0, kaf_fails=0, log=None):
         (p/'events').write_text('')
         subprocess.run(['sh', './stop.sh'], cwd=p, env=env, check=True)
         assert ['frontlight', 12] in [json.loads(l) for l in (p/'events').read_text().splitlines()], name
+        # Only once: a later stop.sh (normal mode) must not bring back this old level.
+        assert not (p/'.frontlight').exists(), name
         print('PASS', name)
 
 
