@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run: python3 tests/network-recovery.py (host bash; no Kindle or network needed)."""
+"""Run: python3 tests/network-recovery.py (host sh; no Kindle or network needed)."""
 import json
 import os
 from pathlib import Path
@@ -119,7 +119,7 @@ def run_case(name, plans, delays, policy=2, initial=1, debug=False, empty_read=F
         env = dict(os.environ, PATH=str(p/'bin')+':'+os.environ['PATH'], CASE_DIR=str(p), PLANS=json.dumps(plans))
         # KUAL leaves the script with a dead stdout; a closed descriptor fails the same way.
         # TRMNL.sh must redirect it first: the empty-stderr check below catches any write error.
-        command = ['bash', '-c', 'exec >&-; exec bash ./TRMNL.sh'] if closed_stdout else ['bash', './TRMNL.sh']
+        command = ['sh', '-c', 'exec >&-; exec sh ./TRMNL.sh'] if closed_stdout else ['sh', './TRMNL.sh']
         result = subprocess.run(command, cwd=p, env=env, capture_output=True, text=True, timeout=30)
         assert result.returncode == 99 and not result.stderr, (name, result.returncode, result.stderr)
         # /tmp on a Kindle is a small RAM disk: earlier images must not pile up there.
@@ -170,7 +170,7 @@ def run_wait_loop_case(name):
             (p/'bin'/command).chmod(0o755)
         (p/'wait-for-wifi.sh').write_text((ROOT/'zip_example/wait-for-wifi.sh').read_text())
         env = dict(os.environ, PATH=str(p/'bin')+':'+os.environ['PATH'])
-        result = subprocess.run(['bash', '-c', 'exec >&-; exec bash ./wait-for-wifi.sh 10.255.255.1'],
+        result = subprocess.run(['sh', '-c', 'exec >&-; exec sh ./wait-for-wifi.sh 10.255.255.1'],
                                 cwd=p, env=env, capture_output=True, text=True, timeout=20)
         assert result.returncode == 1, (name, result.returncode, result.stderr)
         assert (p/'attempts').read_text().count('ping') == 31, name  # max_retry + 1, then give up
