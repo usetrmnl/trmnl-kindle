@@ -29,13 +29,15 @@ if name == 'lipc-get-prop':
     elif prop == 'status': print('Battery Level: 50%')
     elif prop == 'wirelessEnable': print(st['wifi'])
     elif prop == 'frameworkStarted': print(st['kaf']) if st['kaf'] else sys.exit(1)
-    elif prop == 'flIntensity': print(12)
+    elif prop == 'flIntensity': print(st['fl'])
 elif name == 'lipc-set-prop':
     prop, val = args[-2], args[-1]
     if prop == 'wirelessEnable': st['wifi'] = int(val)
     elif prop == 'wakeUp': st['pd'] = 'active'; event('wakeUp')
     elif prop == 'rtcWakeup': event('rtcWakeup', int(val))
-    elif prop == 'flIntensity' and val != '0': event('frontlight', int(val))
+    elif prop == 'flIntensity':
+        st['fl'] = int(val)                              # powerd keeps this across a restart
+        if val != '0': event('frontlight', int(val))
     save()
 elif name == 'powerd_test':
     st['pd'] = 'screenSaver'; save(); event('to-screensaver')
@@ -84,7 +86,7 @@ def run(name, events, expect, stop_ui=0, kaf_fails=0, log=None):
                   'date', 'setsid', 'stop', 'start', 'initctl', 'pkill', 'pgrep', 'lua']:
             (p/'bin'/c).write_text(STUB)
             (p/'bin'/c).chmod(0o755)
-        (p/'state').write_text(json.dumps(dict(pd='active', wifi=1, ev=0, clock=1_000_000, kaf=0)))
+        (p/'state').write_text(json.dumps(dict(pd='active', wifi=1, ev=0, clock=1_000_000, kaf=0, fl=12)))
         (p/'events').touch()
         for f in ['TRMNL.sh', 'TRMNL_powerd.sh', 'utils.sh', 'stop.sh', 'wifi-error.png']:
             data = (ROOT/'zip_example'/f).read_bytes()
@@ -98,6 +100,8 @@ def run(name, events, expect, stop_ui=0, kaf_fails=0, log=None):
                 data = s.encode()
             (p/f).write_bytes(data)
         (p/'var/system').mkdir(parents=True)
+        (p/'sys/class/backlight/bl').mkdir(parents=True)
+        (p/'sys/class/backlight/bl/brightness').write_text('12')
         (p/'TRMNL_config.sh').write_text(f'API_KEY=TEST_ONLY\nSLEEP_MODE=powerd\nSTOP_UI={stop_ui}\n')
         env = dict(os.environ, PATH=str(p/'bin')+':'+os.environ['PATH'], CASE_DIR=str(p), EVENTS=json.dumps(events))
         if kaf_fails:
@@ -109,6 +113,9 @@ def run(name, events, expect, stop_ui=0, kaf_fails=0, log=None):
         assert r.returncode == -15 and not r.stderr, (name, r.returncode, r.stderr)
         assert got == expect, (name, got)
         assert (p/'.frontlight').read_text().strip() == '12', name   # level before we turned it off
+        assert (p/'sys/class/backlight/bl/brightness').read_text().strip() == '0', name   # light off
+        # Off only until a restart: powerd's saved level, which it lights the screen with after one, is kept.
+        assert json.loads((p/'state').read_text())['fl'] == 12, name
         if log:
             assert log in (p/'trmnl.log').read_text(), (name, (p/'trmnl.log').read_text())
         # stop.sh puts the front light back.

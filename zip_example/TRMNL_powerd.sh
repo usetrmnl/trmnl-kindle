@@ -57,7 +57,7 @@ state() {
        "usb=$(cat /sys/class/power_supply/*/online 2>/dev/null | tr '\n' ',')"
 }
 frontlight_off() {
-  lipc-set-prop com.lab126.powerd flIntensity 0 >/dev/null 2>&1
+  # sysfs only: powerd saves a flIntensity of 0 and keeps the light off after a restart (#46).
   for b in /sys/class/backlight/*/brightness; do [ -e "$b" ] && echo 0 > "$b" 2>/dev/null; done
 }
 connected() {
