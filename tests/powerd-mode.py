@@ -61,7 +61,7 @@ elif name == 'date':
     if args == ['+%s']: print(st['clock'])
     else: os.execvp('/bin/date', ['date'] + args)
 elif name == 'sleep':
-    pass
+    import time; time.sleep(0.2)                     # let a backgrounded stub finish first
 elif name == 'setsid':
     event('ui-stand-in', *[pathlib.Path(a).name for a in args])
     st['launches'] = st.get('launches', 0) + 1; save()
